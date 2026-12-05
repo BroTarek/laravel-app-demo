@@ -10,12 +10,12 @@ Route::get('/hello', HeartbeatController::class)
 Route::prefix('v1')->group(function () {
     // Public routes (stricter limit)
     Route::middleware('throttle:auth')->group(function () {
-        require __DIR__ . '/api/v1/auth.php';
+        require __DIR__.'/api/v1/auth.php';
     });
 
     // Authenticated routes
     Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
-        require __DIR__ . '/api/v1/users.php';
-        require __DIR__ . '/api/v1/orders.php';
+        require __DIR__.'/api/v1/users.php';
+        require __DIR__.'/api/v1/orders.php';
     });
 });
