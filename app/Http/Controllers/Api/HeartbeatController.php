@@ -3,16 +3,19 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use Illuminate\Http\JsonResponse;
+use App\Http\Responses\ApiResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class HeartbeatController extends Controller
 {
-    public function __invoke(): JsonResponse
+    public function __invoke(): ApiResponse
     {
-        return response()->json([
-            'status' => 'ok',
-            'message' => 'Hello World',
-            'timestamp' => now()->toIso8601String(),
-        ]);
+        return ApiResponse::success(
+            data: [
+                'status' => 'ok',
+                'timestamp' => now()->toIso8601String(),
+            ],
+            message: 'Hello World',
+        );
     }
 }

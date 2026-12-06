@@ -1,9 +1,16 @@
 <?php
 
+use App\Http\Responses\ApiResponse;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -13,10 +20,83 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api/*') ? null : route('login'));
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
+            fn (Request $request, Throwable $e): bool => $request->is('api/*') || $request->expectsJson()
         );
+
+        // 422 Validation Errors
+        $exceptions->render(function (ValidationException $e, Request $request) {
+            if (! $request->is('api/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return ApiResponse::error(
+                message: 'Validation failed.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errors: $e->errors(),
+            )->toResponse($request);
+        });
+
+        // 401 Unauthenticated
+        $exceptions->render(function (AuthenticationException $e, Request $request) {
+            if (! $request->is('api/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return ApiResponse::error(
+                message: 'Unauthenticated.',
+                statusCode: Response::HTTP_UNAUTHORIZED,
+            )->toResponse($request);
+        });
+
+        // 403 Forbidden (AuthorizationException is automatically converted to this)
+        $exceptions->render(function (AccessDeniedHttpException $e, Request $request) {
+            if (! $request->is('api/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return ApiResponse::error(
+                message: $e->getMessage() ?: 'Forbidden.',
+                statusCode: Response::HTTP_FORBIDDEN,
+            )->toResponse($request);
+        });
+
+        // 404 Not Found (ModelNotFoundException is automatically converted to this)
+        $exceptions->render(function (NotFoundHttpException $e, Request $request) {
+            if (! $request->is('api/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return ApiResponse::error(
+                message: 'Resource not found.',
+                statusCode: Response::HTTP_NOT_FOUND,
+            )->toResponse($request);
+        });
+
+        // Other HTTP exceptions (e.g., 405 Method Not Allowed, 429 Too Many Requests)
+        $exceptions->render(function (HttpExceptionInterface $e, Request $request) {
+            if (! $request->is('api/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return ApiResponse::error(
+                message: $e->getMessage() ?: Response::$statusTexts[$e->getStatusCode()] ?? 'HTTP error.',
+                statusCode: $e->getStatusCode(),
+            )->toResponse($request);
+        });
+
+        // 500 Fallback for unexpected errors
+        $exceptions->render(function (Throwable $e, Request $request) {
+            if (! $request->is('api/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return ApiResponse::error(
+                message: app()->isProduction() ? 'Internal server error.' : $e->getMessage(),
+                statusCode: Response::HTTP_INTERNAL_SERVER_ERROR,
+            )->toResponse($request);
+        });
     })->create();
