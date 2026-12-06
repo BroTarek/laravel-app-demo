@@ -2,9 +2,12 @@
 
 namespace App\Enums;
 
-enum UserType: string
+use App\Enums\Concerns\HasLookup;
+
+enum UserType: int
 {
-    case Customer = 'customer';
-    case Host = 'host';
-    case Admin = 'admin';
+    use HasLookup;
+
+    case Admin = 3;
+
 }
