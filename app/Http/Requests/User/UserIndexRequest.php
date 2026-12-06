@@ -1,12 +1,13 @@
 <?php
 
-namespace App\Http\Requests;
+namespace App\Http\Requests\User;
 
 use App\DTOs\Params\BaseQueryParams;
-use App\DTOs\Params\UserQueryParams;
+use App\DTOs\Params\User\UserQueryParams;
 use App\Enums\SortOption;
 use App\Enums\UserStatus;
 use App\Enums\UserType;
+use App\Http\Requests\BaseQueryRequest;
 use Illuminate\Validation\Rule;
 
 final class UserIndexRequest extends BaseQueryRequest

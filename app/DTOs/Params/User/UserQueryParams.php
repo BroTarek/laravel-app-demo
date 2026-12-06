@@ -1,7 +1,8 @@
 <?php
 
-namespace App\DTOs\Params;
+namespace App\DTOs\Params\User;
 
+use App\DTOs\Params\BaseQueryParams;
 use App\Enums\SortOption;
 use App\Enums\UserStatus;
 use App\Enums\UserType;

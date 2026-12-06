@@ -5,6 +5,7 @@ use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
@@ -94,9 +95,19 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
 
+            // Already carries a complete response (e.g. custom rate-limit responses).
+            if ($e instanceof HttpResponseException) {
+                return $e->getResponse();
+            }
+
+            $message = config('app.debug')
+                ? $e->getMessage()
+                : 'An unexpected error occurred on the server.';
+
             return ApiResponse::error(
-                message: app()->isProduction() ? 'Internal server error.' : $e->getMessage(),
+                message: $message,
                 statusCode: Response::HTTP_INTERNAL_SERVER_ERROR,
             )->toResponse($request);
         });
+
     })->create();

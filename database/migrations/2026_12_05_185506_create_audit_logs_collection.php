@@ -13,7 +13,11 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::connection('mongodb')->create('audit_logs', function (Blueprint $collection) {
+        if ($this->shouldSkip()) {
+            return;
+        }
+
+        Schema::connection('mongodb')->create('audit_logs', function (Blueprint $collection): void {
             $collection->index('event');
             $collection->index('user_id');
             // Optional: auto-delete logs after 30 days (TTL index)
@@ -21,8 +25,32 @@ return new class extends Migration
         });
     }
 
+    /**
+     * Reverse the migrations.
+     */
     public function down(): void
     {
-        Schema::connection('mongodb')->drop('audit_logs');
+        if ($this->shouldSkip()) {
+            return;
+        }
+
+        Schema::connection('mongodb')->dropIfExists('audit_logs');
+    }
+
+    /**
+     * Fall back to the default connection when skipping, since the migrator
+     * resolves this connection before up()/down() run and an empty DSN throws.
+     */
+    public function getConnection(): ?string
+    {
+        return $this->shouldSkip() ? null : $this->connection;
+    }
+
+    /**
+     * Skip in the testing environment unless a MongoDB URI is explicitly provided.
+     */
+    private function shouldSkip(): bool
+    {
+        return app()->environment('testing') && blank(config('database.connections.mongodb.dsn'));
     }
 };
