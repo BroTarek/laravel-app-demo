@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Contracts\PaymentGateway;
+use App\Services\Payments\PaymentManager;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -11,7 +13,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(PaymentManager::class);
+
+        $this->app->bind(
+            PaymentGateway::class,
+            fn ($app): PaymentGateway => $app->make(PaymentManager::class)->driver(),
+        );
     }
 
     /**
