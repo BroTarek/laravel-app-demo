@@ -7,12 +7,47 @@ use App\DTOs\Payments\CheckoutItemDto;
 use App\DTOs\Payments\CheckoutRequestDto;
 use App\DTOs\Payments\CheckoutResultDto;
 use App\DTOs\Payments\WebhookResultDto;
-use App\Exceptions\BadRequestException;
+use App\Exceptions\Payments\InvalidWebhookSignatureException;
+use App\Exceptions\Payments\PaymentGatewayException;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 final readonly class PaymobGateway implements PaymentGateway
 {
+    private const int TIMEOUT_SECONDS = 10;
+
+    private const string TRANSACTION_EVENT = 'TRANSACTION';
+
+    /**
+     * The signed fields of a transaction webhook, in the order Paymob concatenates them for the HMAC.
+     *
+     * @var list<string>
+     */
+    private const array HMAC_FIELDS = [
+        'amount_cents',
+        'created_at',
+        'currency',
+        'error_occured',
+        'has_parent_transaction',
+        'id',
+        'integration_id',
+        'is_3d_secure',
+        'is_auth',
+        'is_capture',
+        'is_refunded',
+        'is_standalone_payment',
+        'is_voided',
+        'order.id',
+        'owner',
+        'pending',
+        'source_data.pan',
+        'source_data.sub_type',
+        'source_data.type',
+        'success',
+    ];
+
     /**
      * @param  array<string, mixed>  $config
      */
@@ -48,21 +83,44 @@ final readonly class PaymobGateway implements PaymentGateway
                 'floor' => 'dummy',
                 'state' => 'dummy',
             ],
-            'special_reference' => (string) $dto->bookingId,
+            'special_reference' => $dto->reference,
             'notification_url' => $this->config['notification_url'],
             'redirection_url' => $this->config['redirection_url'],
         ];
 
-        $response = Http::withHeaders([
-            'Authorization' => 'Token '.$this->config['secret_key'],
-        ])->acceptJson()->post((string) $this->config['intention_api_url'], $payload);
+        try {
+            $response = Http::withHeaders(['Authorization' => 'Token '.$this->config['secret_key']])
+                ->acceptJson()
+                ->timeout(self::TIMEOUT_SECONDS)
+                ->post((string) $this->config['intention_api_url'], $payload);
+        } catch (ConnectionException $e) {
+            Log::error('Paymob intention request could not connect.', ['reference' => $dto->reference, 'error' => $e->getMessage()]);
 
-        if ($response->failed()) {
-            throw new BadRequestException('Failed to create Paymob payment intention.');
+            throw new PaymentGatewayException;
         }
 
-        $clientSecret = (string) $response->json('client_secret');
-        $intentionId = (string) $response->json('id');
+        if ($response->failed()) {
+            Log::error('Paymob intention request failed.', [
+                'reference' => $dto->reference,
+                'status' => $response->status(),
+                'body' => $response->json() ?? $response->body(),
+            ]);
+
+            throw new PaymentGatewayException;
+        }
+
+        $clientSecret = $response->json('client_secret');
+        $intentionId = $response->json('id');
+        $orderId = $response->json('intention_order_id');
+
+        if (! is_string($clientSecret) || $clientSecret === '' || blank($intentionId) || blank($orderId)) {
+            Log::error('Paymob intention response is missing required fields.', [
+                'reference' => $dto->reference,
+                'body' => $response->json(),
+            ]);
+
+            throw new PaymentGatewayException;
+        }
 
         $checkoutUrl = rtrim((string) $this->config['base_url'], '/')
             .'/unifiedcheckout/?'.http_build_query([
@@ -72,33 +130,34 @@ final readonly class PaymobGateway implements PaymentGateway
 
         return new CheckoutResultDto(
             checkoutUrl: $checkoutUrl,
-            providerReference: $intentionId,
+            providerReference: (string) $intentionId,
+            providerOrderId: (string) $orderId,
         );
     }
 
-    public function handleWebhook(Request $request): WebhookResultDto
+    public function handleWebhook(Request $request): ?WebhookResultDto
     {
-        /** @var array<string, mixed> $obj */
-        $obj = $request->input('obj', []);
-        $receivedHmac = (string) $request->query('hmac', '');
-
-        if (! $this->isValidHmac($obj, $receivedHmac)) {
-            return new WebhookResultDto(
-                isValid: false,
-                isSuccess: false,
-                bookingId: null,
-            );
+        if ($request->input('type') !== self::TRANSACTION_EVENT) {
+            return null;
         }
 
-        $specialReference = data_get($obj, 'order.merchant_order_id')
-            ?? data_get($obj, 'special_reference');
+        $obj = $request->input('obj');
+
+        if (! is_array($obj) || ! $this->isValidHmac($obj, (string) $request->query('hmac', ''))) {
+            throw new InvalidWebhookSignatureException;
+        }
+
+        $isSuccess = data_get($obj, 'success') === true
+            && data_get($obj, 'pending') !== true
+            && data_get($obj, 'is_voided') !== true
+            && data_get($obj, 'is_refunded') !== true;
 
         return new WebhookResultDto(
-            isValid: true,
-            isSuccess: (bool) data_get($obj, 'success', false),
-            bookingId: is_numeric($specialReference) ? (int) $specialReference : null,
-            transactionId: (string) data_get($obj, 'id', ''),
-            providerReference: (string) data_get($obj, 'intention', ''),
+            isSuccess: $isSuccess,
+            transactionId: (string) data_get($obj, 'id'),
+            providerOrderId: (string) data_get($obj, 'order.id'),
+            amountCents: (int) data_get($obj, 'amount_cents'),
+            currency: (string) data_get($obj, 'currency'),
         );
     }
 
@@ -107,41 +166,26 @@ final readonly class PaymobGateway implements PaymentGateway
      */
     private function isValidHmac(array $obj, string $receivedHmac): bool
     {
-        if ($receivedHmac === '' || empty($this->config['hmac_secret'])) {
+        $secret = (string) ($this->config['hmac_secret'] ?? '');
+
+        if ($receivedHmac === '' || $secret === '') {
             return false;
         }
 
-        $fields = [
-            data_get($obj, 'amount_cents'),
-            data_get($obj, 'created_at'),
-            data_get($obj, 'currency'),
-            $this->boolToString(data_get($obj, 'error_occured')),
-            $this->boolToString(data_get($obj, 'has_parent_transaction')),
-            data_get($obj, 'id'),
-            data_get($obj, 'integration_id'),
-            $this->boolToString(data_get($obj, 'is_3d_secure')),
-            $this->boolToString(data_get($obj, 'is_auth')),
-            $this->boolToString(data_get($obj, 'is_capture')),
-            $this->boolToString(data_get($obj, 'is_refunded')),
-            $this->boolToString(data_get($obj, 'is_standalone_payment')),
-            $this->boolToString(data_get($obj, 'is_voided')),
-            data_get($obj, 'order.id'),
-            data_get($obj, 'owner'),
-            $this->boolToString(data_get($obj, 'pending')),
-            data_get($obj, 'source_data.pan'),
-            data_get($obj, 'source_data.sub_type'),
-            data_get($obj, 'source_data.type'),
-            $this->boolToString(data_get($obj, 'success')),
-        ];
+        $concatenated = implode('', array_map(
+            fn (string $field): string => $this->stringify(data_get($obj, $field)),
+            self::HMAC_FIELDS,
+        ));
 
-        $concatenated = implode('', array_map(static fn (mixed $v): string => (string) $v, $fields));
-        $calculated = hash_hmac('sha512', $concatenated, (string) $this->config['hmac_secret']);
-
-        return hash_equals($calculated, $receivedHmac);
+        return hash_equals(hash_hmac('sha512', $concatenated, $secret), $receivedHmac);
     }
 
-    private function boolToString(mixed $value): string
+    private function stringify(mixed $value): string
     {
-        return $value ? 'true' : 'false';
+        return match (true) {
+            is_bool($value) => $value ? 'true' : 'false',
+            is_scalar($value) => (string) $value,
+            default => '',
+        };
     }
 }

@@ -6,6 +6,7 @@ use App\Exceptions\BadRequestException;
 use App\Exceptions\DomainException;
 use App\Exceptions\NotFound\UserNotFoundException;
 use App\Exceptions\NotImplementedException;
+use App\Exceptions\Payments\PaymentGatewayException;
 use App\Exceptions\UnauthorizedException;
 use App\Models\User\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -73,6 +74,7 @@ class ExceptionHandlingTest extends TestCase
             'bad request with errors' => [new BadRequestException('Invalid', ['field' => 'err']), 400, 'Invalid', ['field' => 'err']],
             'unauthorized' => [new UnauthorizedException, 401, 'Invalid Email or Password', null],
             'not implemented' => [new NotImplementedException, 501, 'This endpoint is not implemented yet.', null],
+            'payment gateway unavailable' => [new PaymentGatewayException, 502, 'Payment provider is unavailable. Please try again later.', null],
         ];
     }
 

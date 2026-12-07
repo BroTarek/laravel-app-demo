@@ -18,4 +18,7 @@ Route::prefix('v1')->group(function () {
         require __DIR__.'/api/v1/users.php';
         require __DIR__.'/api/v1/orders.php';
     });
+
+    // Provider webhooks (signature-verified, no auth or throttle)
+    require __DIR__.'/api/v1/webhooks.php';
 });

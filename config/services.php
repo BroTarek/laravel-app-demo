@@ -1,6 +1,3 @@
-
-
-
 <?php
 
 return [
@@ -20,6 +17,7 @@ return [
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],
+
     'payment' => [
         'default' => env('PAYMENT_DRIVER', 'paymob'),
     ],
@@ -32,11 +30,12 @@ return [
         'intention_api_url' => env('PAYMOB_INTENTION_API_URL', 'https://accept.paymob.com/v1/intention/'),
         'notification_url' => env('PAYMOB_NOTIFICATION_URL', ''),
         'redirection_url' => env('PAYMOB_REDIRECTION_URL', ''),
-        'integration_ids' => array_map(
+        'integration_ids' => array_values(array_map(
             'intval',
             array_filter(explode(',', (string) env('PAYMOB_INTEGRATION_IDS', '')))
-        ),
+        )),
     ],
+
     'resend' => [
         'key' => env('RESEND_API_KEY'),
     ],

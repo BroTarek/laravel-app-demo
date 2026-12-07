@@ -2,13 +2,16 @@
 
 namespace App\DTOs\Payments;
 
+/**
+ * A verified payment webhook. Every field comes from the signed part of the payload.
+ */
 final readonly class WebhookResultDto
 {
     public function __construct(
-        public bool $isValid,
         public bool $isSuccess,
-        public ?int $bookingId,
-        public string $transactionId = '',
-        public string $providerReference = '',
+        public string $transactionId,
+        public string $providerOrderId,
+        public int $amountCents,
+        public string $currency,
     ) {}
 }
