@@ -11,6 +11,8 @@ class PaymentWebhookController extends Controller
 {
     /**
      * Receive a payment provider webhook. The provider is taken from the URL, not the default driver.
+     *
+     * @return ApiResponse<null>
      */
     public function __invoke(Request $request, string $provider, PaymentService $payments): ApiResponse
     {

@@ -6,6 +6,7 @@ use App\DTOs\Payments\CheckoutItemDto;
 use App\DTOs\Payments\CheckoutRequestDto;
 use App\Exceptions\Payments\InvalidWebhookSignatureException;
 use App\Exceptions\Payments\PaymentGatewayException;
+use App\Services\Payments\Gateways\PaymobConfig;
 use App\Services\Payments\Gateways\PaymobGateway;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Http\Request;
@@ -40,8 +41,8 @@ class PaymobGatewayTest extends TestCase
             && $request['currency'] === 'EGP'
             && $request['special_reference'] === 'order-1'
             && $request['payment_methods'] === [4567]
-            && $request['items'][0]['amount'] === 10000
-            && $request['billing_data']['email'] === 'ali@example.com');
+            && data_get($request->data(), 'items.0.amount') === 10000
+            && data_get($request->data(), 'billing_data.email') === 'ali@example.com');
     }
 
     public function test_create_checkout_throws_502_exception_when_paymob_returns_an_error(): void
@@ -191,25 +192,21 @@ class PaymobGatewayTest extends TestCase
 
         $this->expectException(InvalidWebhookSignatureException::class);
 
-        $this->gateway(['hmac_secret' => ''])->handleWebhook($this->webhookRequest($obj, $signatureWithEmptySecret));
+        $this->gateway(hmacSecret: '')->handleWebhook($this->webhookRequest($obj, $signatureWithEmptySecret));
     }
 
-    /**
-     * @param  array<string, mixed>  $overrides
-     */
-    private function gateway(array $overrides = []): PaymobGateway
+    private function gateway(?string $hmacSecret = null): PaymobGateway
     {
-        return new PaymobGateway([
-            'secret_key' => 'sk_test',
-            'public_key' => 'egy_pk_test',
-            'hmac_secret' => $this->paymobHmacSecret,
-            'base_url' => 'https://accept.paymob.com',
-            'intention_api_url' => self::INTENTION_URL,
-            'notification_url' => 'https://api.example.com/api/v1/webhooks/payments/paymob',
-            'redirection_url' => 'https://app.example.com/payments/result',
-            'integration_ids' => [4567],
-            ...$overrides,
-        ]);
+        return new PaymobGateway(new PaymobConfig(
+            secretKey: 'sk_test',
+            publicKey: 'egy_pk_test',
+            hmacSecret: $hmacSecret ?? $this->paymobHmacSecret,
+            baseUrl: 'https://accept.paymob.com',
+            intentionApiUrl: self::INTENTION_URL,
+            notificationUrl: 'https://api.example.com/api/v1/webhooks/payments/paymob',
+            redirectionUrl: 'https://app.example.com/payments/result',
+            integrationIds: [4567],
+        ));
     }
 
     private function checkoutRequest(): CheckoutRequestDto
@@ -227,7 +224,7 @@ class PaymobGatewayTest extends TestCase
     }
 
     /**
-     * @param  array<string, mixed>  $obj
+     * @param  array<mixed>  $obj
      */
     private function webhookRequest(array $obj, string $hmac): Request
     {

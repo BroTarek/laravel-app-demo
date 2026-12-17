@@ -10,7 +10,7 @@ trait BuildsPaymobWebhooks
      * A Paymob transaction `obj` with fixed values. Override any field with dot-free nested arrays.
      *
      * @param  array<string, mixed>  $overrides
-     * @return array<string, mixed>
+     * @return array<mixed>
      */
     protected function paymobTransaction(array $overrides = []): array
     {
@@ -39,7 +39,7 @@ trait BuildsPaymobWebhooks
     /**
      * Sign a transaction the way Paymob does: HMAC-SHA512 over the signed fields in a fixed order.
      *
-     * @param  array<string, mixed>  $obj
+     * @param  array<mixed>  $obj
      */
     protected function signPaymobTransaction(array $obj): string
     {
@@ -54,7 +54,11 @@ trait BuildsPaymobWebhooks
 
         foreach ($fields as $field) {
             $value = data_get($obj, $field);
-            $concatenated .= is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
+            $concatenated .= match (true) {
+                is_bool($value) => $value ? 'true' : 'false',
+                is_scalar($value) => (string) $value,
+                default => '',
+            };
         }
 
         return hash_hmac('sha512', $concatenated, $this->paymobHmacSecret);

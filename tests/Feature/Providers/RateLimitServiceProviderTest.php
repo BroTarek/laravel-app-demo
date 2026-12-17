@@ -4,6 +4,7 @@ namespace Tests\Feature\Providers;
 
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
+use Symfony\Component\HttpFoundation\Response;
 use Tests\TestCase;
 
 class RateLimitServiceProviderTest extends TestCase
@@ -48,6 +49,8 @@ class RateLimitServiceProviderTest extends TestCase
 
     /**
      * Send the given number of requests from one IP and return the last response.
+     *
+     * @return TestResponse<Response>
      */
     private function sendRequests(string $uri, int $count, string $ip, string $method = 'GET'): TestResponse
     {

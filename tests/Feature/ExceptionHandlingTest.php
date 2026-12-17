@@ -149,7 +149,7 @@ class ExceptionHandlingTest extends TestCase
             'data' => null,
             'errors' => null,
         ]);
-        $this->assertStringNotContainsString('secret db details', $response->getContent());
+        $response->assertDontSee('secret db details', false);
     }
 
     public function test_unexpected_error_shows_message_when_debug_is_on(): void

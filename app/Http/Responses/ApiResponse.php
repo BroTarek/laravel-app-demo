@@ -12,14 +12,14 @@ use Symfony\Component\HttpFoundation\Response;
 final readonly class ApiResponse implements Responsable
 {
     /**
-     * @param  T|null  $data
+     * @param  T  $data
      * @param  array<int|string, mixed>|null  $errors
      */
     private function __construct(
         public int $statusCode,
         public bool $isSuccess,
         public string $message,
-        public mixed $data = null,
+        public mixed $data,
         public ?array $errors = null,
     ) {}
 
@@ -55,6 +55,7 @@ final readonly class ApiResponse implements Responsable
             statusCode: $statusCode,
             isSuccess: false,
             message: $message,
+            data: null,
             errors: $errors,
         );
     }

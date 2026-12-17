@@ -48,11 +48,8 @@ final readonly class PaymobGateway implements PaymentGateway
         'success',
     ];
 
-    /**
-     * @param  array<string, mixed>  $config
-     */
     public function __construct(
-        private array $config,
+        private PaymobConfig $config,
     ) {}
 
     public function createCheckout(CheckoutRequestDto $dto): CheckoutResultDto
@@ -60,7 +57,7 @@ final readonly class PaymobGateway implements PaymentGateway
         $payload = [
             'amount' => $dto->amountCents,
             'currency' => $dto->currency,
-            'payment_methods' => $this->config['integration_ids'],
+            'payment_methods' => $this->config->integrationIds,
             'items' => array_map(
                 static fn (CheckoutItemDto $item): array => [
                     'name' => $item->name,
@@ -84,15 +81,15 @@ final readonly class PaymobGateway implements PaymentGateway
                 'state' => 'dummy',
             ],
             'special_reference' => $dto->reference,
-            'notification_url' => $this->config['notification_url'],
-            'redirection_url' => $this->config['redirection_url'],
+            'notification_url' => $this->config->notificationUrl,
+            'redirection_url' => $this->config->redirectionUrl,
         ];
 
         try {
-            $response = Http::withHeaders(['Authorization' => 'Token '.$this->config['secret_key']])
+            $response = Http::withHeaders(['Authorization' => 'Token '.$this->config->secretKey])
                 ->acceptJson()
                 ->timeout(self::TIMEOUT_SECONDS)
-                ->post((string) $this->config['intention_api_url'], $payload);
+                ->post($this->config->intentionApiUrl, $payload);
         } catch (ConnectionException $e) {
             Log::error('Paymob intention request could not connect.', ['reference' => $dto->reference, 'error' => $e->getMessage()]);
 
@@ -109,11 +106,11 @@ final readonly class PaymobGateway implements PaymentGateway
             throw new PaymentGatewayException;
         }
 
-        $clientSecret = $response->json('client_secret');
-        $intentionId = $response->json('id');
-        $orderId = $response->json('intention_order_id');
+        $clientSecret = $this->stringify($response->json('client_secret'));
+        $intentionId = $this->stringify($response->json('id'));
+        $orderId = $this->stringify($response->json('intention_order_id'));
 
-        if (! is_string($clientSecret) || $clientSecret === '' || blank($intentionId) || blank($orderId)) {
+        if ($clientSecret === '' || $intentionId === '' || $orderId === '') {
             Log::error('Paymob intention response is missing required fields.', [
                 'reference' => $dto->reference,
                 'body' => $response->json(),
@@ -122,16 +119,16 @@ final readonly class PaymobGateway implements PaymentGateway
             throw new PaymentGatewayException;
         }
 
-        $checkoutUrl = rtrim((string) $this->config['base_url'], '/')
+        $checkoutUrl = rtrim($this->config->baseUrl, '/')
             .'/unifiedcheckout/?'.http_build_query([
-                'publicKey' => $this->config['public_key'],
+                'publicKey' => $this->config->publicKey,
                 'clientSecret' => $clientSecret,
             ]);
 
         return new CheckoutResultDto(
             checkoutUrl: $checkoutUrl,
-            providerReference: (string) $intentionId,
-            providerOrderId: (string) $orderId,
+            providerReference: $intentionId,
+            providerOrderId: $orderId,
         );
     }
 
@@ -142,8 +139,9 @@ final readonly class PaymobGateway implements PaymentGateway
         }
 
         $obj = $request->input('obj');
+        $hmac = $request->query('hmac');
 
-        if (! is_array($obj) || ! $this->isValidHmac($obj, (string) $request->query('hmac', ''))) {
+        if (! is_array($obj) || ! is_string($hmac) || ! $this->isValidHmac($obj, $hmac)) {
             throw new InvalidWebhookSignatureException;
         }
 
@@ -154,19 +152,19 @@ final readonly class PaymobGateway implements PaymentGateway
 
         return new WebhookResultDto(
             isSuccess: $isSuccess,
-            transactionId: (string) data_get($obj, 'id'),
-            providerOrderId: (string) data_get($obj, 'order.id'),
-            amountCents: (int) data_get($obj, 'amount_cents'),
-            currency: (string) data_get($obj, 'currency'),
+            transactionId: $this->stringify(data_get($obj, 'id')),
+            providerOrderId: $this->stringify(data_get($obj, 'order.id')),
+            amountCents: $this->integer(data_get($obj, 'amount_cents')),
+            currency: $this->stringify(data_get($obj, 'currency')),
         );
     }
 
     /**
-     * @param  array<string, mixed>  $obj
+     * @param  array<mixed>  $obj
      */
     private function isValidHmac(array $obj, string $receivedHmac): bool
     {
-        $secret = (string) ($this->config['hmac_secret'] ?? '');
+        $secret = $this->config->hmacSecret;
 
         if ($receivedHmac === '' || $secret === '') {
             return false;
@@ -186,6 +184,18 @@ final readonly class PaymobGateway implements PaymentGateway
             is_bool($value) => $value ? 'true' : 'false',
             is_scalar($value) => (string) $value,
             default => '',
+        };
+    }
+
+    /**
+     * An integer value, or 0 when the provider sent something that is not a whole number.
+     */
+    private function integer(mixed $value): int
+    {
+        return match (true) {
+            is_int($value) => $value,
+            is_string($value) && ctype_digit($value) => (int) $value,
+            default => 0,
         };
     }
 }

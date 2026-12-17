@@ -7,6 +7,7 @@ use App\Models\Payment\Payment;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\HttpFoundation\Response;
 use Tests\Support\BuildsPaymobWebhooks;
 use Tests\TestCase;
 
@@ -96,11 +97,11 @@ class PaymentWebhookControllerTest extends TestCase
         $target = Payment::factory()->create(['provider_order_id' => '300000001', 'reference' => 'order-2']);
         $obj = $this->paymobTransaction();
         $signature = $this->signPaymobTransaction($obj);
-        $obj['order']['merchant_order_id'] = 'order-2';
+        $tampered = array_replace_recursive($obj, ['order' => ['merchant_order_id' => 'order-2']]);
 
         $response = $this->postJson(route('webhooks.payments', ['provider' => 'paymob', 'hmac' => $signature]), [
             'type' => 'TRANSACTION',
-            'obj' => $obj,
+            'obj' => $tampered,
         ]);
 
         $response->assertOk();
@@ -136,7 +137,8 @@ class PaymentWebhookControllerTest extends TestCase
     }
 
     /**
-     * @param  array<string, mixed>  $obj
+     * @param  array<mixed>  $obj
+     * @return TestResponse<Response>
      */
     private function sendPaymobWebhook(array $obj): TestResponse
     {

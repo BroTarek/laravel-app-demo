@@ -19,7 +19,7 @@ class ServicesConfigTest extends TestCase
 
         $config = require config_path('services.php');
 
-        $this->assertSame([123, 456], $config['paymob']['integration_ids']);
+        $this->assertSame([123, 456], data_get($config, 'paymob.integration_ids'));
     }
 
     public function test_services_config_produces_no_output(): void

@@ -7,6 +7,9 @@ use App\Http\Responses\ApiResponse;
 
 class HeartbeatController extends Controller
 {
+    /**
+     * @return ApiResponse<array{status: string, timestamp: string}>
+     */
     public function __invoke(): ApiResponse
     {
         return ApiResponse::success(

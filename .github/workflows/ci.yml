@@ -6,8 +6,13 @@ on:
   pull_request:
     branches: [ main ]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  ci:
+  quality:
+    name: Code quality
     runs-on: ubuntu-latest
 
     steps:
@@ -21,7 +26,7 @@ jobs:
           extensions: mbstring, xml, curl, sqlite3, pdo_sqlite, pdo_pgsql, mongodb, bcmath
           coverage: none
 
-      - name: Get Composer Cache Directory
+      - name: Get Composer cache directory
         id: composer-cache
         run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
 
@@ -29,9 +34,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ steps.composer-cache.outputs.dir }}
-          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
+          key: ${{ runner.os }}-php8.5-composer-${{ hashFiles('**/composer.lock') }}
           restore-keys: |
-            ${{ runner.os }}-composer-
+            ${{ runner.os }}-php8.5-composer-
 
       - name: Install dependencies
         run: composer install --no-interaction --prefer-dist --optimize-autoloader
@@ -39,19 +44,125 @@ jobs:
       - name: Check PSR-4 autoloading
         run: composer dump-autoload --strict-psr --optimize
 
-      - name: Prepare Laravel environment
-        run: |
-          cp .env.example .env
-          php artisan key:generate
-
       - name: Check code style (Pint)
         run: ./vendor/bin/pint --test
 
-      - name: Static analysis (Larastan)
+      - name: Static analysis (Larastan, level max)
         run: ./vendor/bin/phpstan analyse --memory-limit=2G
 
       - name: Security audit
         run: composer audit
 
+  tests:
+    name: Tests (PHP ${{ matrix.php }}, ${{ matrix.database }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Production stack: Postgres + MongoDB, with coverage on the newest PHP.
+          - php: '8.5'
+            database: pgsql
+            coverage: true
+          - php: '8.4'
+            database: pgsql
+            coverage: false
+          # Local default (phpunit.xml): in-memory SQLite, MongoDB migration skipped.
+          - php: '8.5'
+            database: sqlite
+            coverage: false
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: testing
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mongodb:
+        image: mongo:8.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup PHP ${{ matrix.php }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, xml, curl, sqlite3, pdo_sqlite, pdo_pgsql, mongodb, bcmath
+          coverage: ${{ matrix.coverage && 'pcov' || 'none' }}
+
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-php${{ matrix.php }}-composer-${{ hashFiles('**/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-php${{ matrix.php }}-composer-
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Prepare Laravel environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      # Real environment variables take precedence over the <env> defaults in phpunit.xml.
+      - name: Use Postgres and MongoDB
+        if: matrix.database == 'pgsql'
+        run: |
+          {
+            echo "DB_CONNECTION=pgsql"
+            echo "DB_HOST=127.0.0.1"
+            echo "DB_PORT=5432"
+            echo "DB_DATABASE=testing"
+            echo "DB_USERNAME=postgres"
+            echo "DB_PASSWORD=postgres"
+            echo "MONGODB_URI=mongodb://127.0.0.1:27017"
+            echo "MONGODB_DATABASE=testing_logs"
+          } >> "$GITHUB_ENV"
+
       - name: Run tests
+        if: ${{ !matrix.coverage }}
         run: php artisan test
+
+      - name: Run tests with coverage (minimum 80%)
+        if: ${{ matrix.coverage }}
+        shell: bash
+        run: |
+          php artisan test --coverage --min=80 --coverage-clover coverage.xml | tee coverage.txt
+          {
+            echo '### Test coverage'
+            echo '```'
+            tail -n 40 coverage.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage report
+        if: ${{ matrix.coverage && always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-clover
+          path: coverage.xml
+          if-no-files-found: ignore

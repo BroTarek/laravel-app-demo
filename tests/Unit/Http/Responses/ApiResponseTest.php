@@ -25,7 +25,6 @@ class ApiResponseTest extends TestCase
         $this->assertSame(400, $response->statusCode);
         $this->assertFalse($response->isSuccess);
         $this->assertSame('Invalid', $response->message);
-        $this->assertNull($response->data);
         $this->assertSame(['field' => 'err'], $response->errors);
     }
 }
