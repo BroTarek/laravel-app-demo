@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\DomainException;
 use App\Http\Responses\ApiResponse;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
@@ -8,6 +9,7 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
+use Sentry\Laravel\Integration;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -24,6 +26,15 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api/*') ? null : route('login'));
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Report unhandled exceptions to Sentry (no-op while SENTRY_LARAVEL_DSN is empty).
+        Integration::handles($exceptions);
+
+        // Expected client errors (4xx domain exceptions) are not incidents: keep them out of
+        // Sentry and the logs. 5xx domain exceptions, e.g. a payment provider outage, are reported.
+        $exceptions->dontReportWhen(
+            fn (Throwable $e): bool => $e instanceof DomainException && $e->statusCode < Response::HTTP_INTERNAL_SERVER_ERROR
+        );
+
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request, Throwable $e): bool => $request->is('api/*') || $request->expectsJson()
         );

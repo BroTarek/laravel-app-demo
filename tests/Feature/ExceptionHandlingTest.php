@@ -172,4 +172,37 @@ class ExceptionHandlingTest extends TestCase
 
         Exceptions::assertReported(RuntimeException::class);
     }
+
+    /**
+     * @return array<string, array{DomainException}>
+     */
+    public static function clientDomainExceptions(): array
+    {
+        return [
+            'user not found (404)' => [UserNotFoundException::byId(1)],
+            'bad request (400)' => [new BadRequestException('Invalid')],
+            'unauthorized (401)' => [new UnauthorizedException],
+        ];
+    }
+
+    #[DataProvider('clientDomainExceptions')]
+    public function test_client_domain_exception_is_not_reported(DomainException $exception): void
+    {
+        Exceptions::fake();
+        Route::get('/api/_test/domain', fn () => throw $exception);
+
+        $this->getJson('/api/_test/domain');
+
+        Exceptions::assertNotReported($exception::class);
+    }
+
+    public function test_server_domain_exception_is_reported(): void
+    {
+        Exceptions::fake();
+        Route::get('/api/_test/domain', fn () => throw new PaymentGatewayException);
+
+        $this->getJson('/api/_test/domain');
+
+        Exceptions::assertReported(PaymentGatewayException::class);
+    }
 }
