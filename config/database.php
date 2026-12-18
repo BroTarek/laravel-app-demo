@@ -25,6 +25,10 @@ return [
             'driver' => 'mongodb',
             'dsn' => env('MONGODB_URI', 'mongodb://127.0.0.1:27017'),
             'database' => env('MONGODB_DATABASE', 'logs'),
+            'options' => [
+                // Fail fast when MongoDB is unreachable (driver default: 30s), e.g. for /up.
+                'serverSelectionTimeoutMS' => (int) env('MONGODB_SERVER_SELECTION_TIMEOUT_MS', 5000),
+            ],
         ],
 
     ],
