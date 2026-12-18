@@ -3,8 +3,11 @@
 namespace Tests\Feature\Http\Controllers\Api\V1;
 
 use App\Enums\PaymentStatus;
+use App\Jobs\ProcessPaymentWebhook;
 use App\Models\Payment\Payment;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Response;
@@ -134,6 +137,66 @@ class PaymentWebhookControllerTest extends TestCase
         $response = $this->postJson('/api/v1/webhooks/payments/unknown', ['type' => 'TRANSACTION']);
 
         $response->assertNotFound();
+    }
+
+    public function test_verified_webhook_is_queued_and_answered_before_processing(): void
+    {
+        Queue::fake([ProcessPaymentWebhook::class]);
+        $payment = Payment::factory()->create(['provider_order_id' => '217503754']);
+
+        $response = $this->sendPaymobWebhook($this->paymobTransaction());
+
+        $response->assertOk();
+        Queue::assertPushed(ProcessPaymentWebhook::class, fn (ProcessPaymentWebhook $job): bool => $job->provider === 'paymob'
+            && $job->result->providerOrderId === '217503754'
+            && $job->result->transactionId === '192036465'
+            && $job->result->amountCents === 10000);
+        $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+    }
+
+    public function test_payment_is_updated_by_the_worker_not_during_the_request(): void
+    {
+        config()->set('queue.default', 'database');
+        $payment = Payment::factory()->create(['provider_order_id' => '217503754']);
+
+        $response = $this->sendPaymobWebhook($this->paymobTransaction());
+
+        $response->assertOk();
+        $this->assertDatabaseCount('jobs', 1);
+        $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+
+        $exitCode = Artisan::call('queue:work', ['--once' => true, '--queue' => 'default']);
+
+        $this->assertSame(0, $exitCode);
+
+        $this->assertDatabaseCount('jobs', 0);
+        $this->assertSame(PaymentStatus::Paid, $payment->refresh()->status);
+    }
+
+    public function test_invalid_signature_queues_nothing(): void
+    {
+        Queue::fake([ProcessPaymentWebhook::class]);
+
+        $response = $this->postJson(route('webhooks.payments', ['provider' => 'paymob', 'hmac' => 'forged']), [
+            'type' => 'TRANSACTION',
+            'obj' => $this->paymobTransaction(),
+        ]);
+
+        $response->assertUnauthorized();
+        Queue::assertNotPushed(ProcessPaymentWebhook::class);
+    }
+
+    public function test_non_transaction_event_queues_nothing(): void
+    {
+        Queue::fake([ProcessPaymentWebhook::class]);
+
+        $response = $this->postJson(route('webhooks.payments', ['provider' => 'paymob']), [
+            'type' => 'TOKEN',
+            'obj' => ['token' => 'abc'],
+        ]);
+
+        $response->assertOk();
+        Queue::assertNotPushed(ProcessPaymentWebhook::class);
     }
 
     /**

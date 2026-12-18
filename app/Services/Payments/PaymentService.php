@@ -6,6 +6,7 @@ use App\DTOs\Payments\CheckoutRequestDto;
 use App\DTOs\Payments\CheckoutResultDto;
 use App\DTOs\Payments\WebhookResultDto;
 use App\Enums\PaymentStatus;
+use App\Exceptions\Payments\InvalidWebhookSignatureException;
 use App\Models\Payment\Payment;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -40,18 +41,23 @@ final readonly class PaymentService
     }
 
     /**
-     * Verify a provider webhook and mark the matching payment as paid when it qualifies.
+     * Verify a provider webhook's signature and parse it. Runs inside the webhook request so
+     * forged deliveries are rejected immediately. Returns null for events that need no action.
      *
-     * Safe to call repeatedly with the same webhook: providers retry deliveries.
+     * @throws InvalidWebhookSignatureException
      */
-    public function handleWebhook(string $provider, Request $request): void
+    public function verifyWebhook(string $provider, Request $request): ?WebhookResultDto
     {
-        $result = $this->payments->driver($provider)->handleWebhook($request);
+        return $this->payments->driver($provider)->handleWebhook($request);
+    }
 
-        if ($result === null) {
-            return;
-        }
-
+    /**
+     * Mark the matching payment as paid when a verified webhook qualifies. Runs in a queued job.
+     *
+     * Safe to call repeatedly with the same webhook: providers retry deliveries and jobs retry on failure.
+     */
+    public function applyWebhook(string $provider, WebhookResultDto $result): void
+    {
         DB::transaction(function () use ($provider, $result): void {
             $payment = Payment::query()
                 ->where('provider', $provider)
